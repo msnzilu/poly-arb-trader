@@ -1,0 +1,475 @@
+#include "dashboard.h"
+#include "logger.h"
+#include "config.h"
+#include "auth.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <pthread.h>
+#include <stdbool.h>
+
+// Shared Premium Glassmorphism CSS
+static const char* SHARED_CSS = 
+    ":root {"
+    "  --bg: #030712;"
+    "  --surface: rgba(17, 24, 39, 0.7);"
+    "  --primary: #3b82f6;"
+    "  --accent: #8b5cf6;"
+    "  --success: #10b981;"
+    "  --error: #f43f5e;"
+    "  --text: #f9fafb;"
+    "  --glass-border: rgba(255, 255, 255, 0.1);"
+    "  --glass-shine: rgba(255, 255, 255, 0.05);"
+    "}"
+    "body {"
+    "  margin: 0; padding: 0; box-sizing: border-box;"
+    "  font-family: 'Inter', system-ui, -apple-system, sans-serif;"
+    "  background: var(--bg); color: var(--text);"
+    "  min-height: 100vh; overflow-x: hidden;"
+    "  display: flex; align-items: center; justify-content: center;"
+    "  background-image: "
+    "    radial-gradient(at 0% 0%, rgba(59, 130, 246, 0.15) 0, transparent 50%), "
+    "    radial-gradient(at 100% 100%, rgba(139, 92, 246, 0.15) 0, transparent 50%);"
+    "}"
+    ".blob {"
+    "  position: absolute; width: 300px; height: 300px; border-radius: 50%%;"
+    "  background: linear-gradient(135deg, var(--primary), var(--accent));"
+    "  filter: blur(80px); opacity: 0.2; z-index: -1; animation: float 20s infinite alternate;"
+    "}"
+    "@keyframes float { from { transform: translate(0,0); } to { transform: translate(100px, 100px); } }"
+    ".container { width: 100%%; max-width: 440px; padding: 20px; z-index: 10; }"
+    ".glass-card {"
+    "  background: var(--surface); border-radius: 40px; padding: 48px;"
+    "  backdrop-filter: blur(24px) saturate(180%%); border: 1px solid var(--glass-border);"
+    "  box-shadow: 0 32px 64px -16px rgba(0, 0, 0, 0.6);"
+    "  animation: slideIn 0.8s cubic-bezier(0.16, 1, 0.3, 1);"
+    "  position: relative; overflow: hidden;"
+    "}"
+    ".glass-card::before {"
+    "  content: ''; position: absolute; inset: 0; background: linear-gradient(135deg, var(--glass-shine), transparent);"
+    "  pointer-events: none;"
+    "}"
+    "@keyframes slideIn { from { opacity: 0; transform: translateY(30px) scale(0.95); } to { opacity: 1; transform: translateY(0) scale(1); } }"
+    "h1 { font-size: 2.25rem; font-weight: 900; letter-spacing: -0.05em; margin-bottom: 0.5rem; background: linear-gradient(to right, #fff, #94a3b8); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }"
+    ".input-group { position: relative; margin-bottom: 24px; }"
+    "label { display: block; font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.1em; margin-bottom: 10px; opacity: 0.6; }"
+    "input { width: 100%%; padding: 18px 20px; background: rgba(0, 0, 0, 0.2); border: 1px solid var(--glass-border);"
+    "        color: white; border-radius: 18px; font-size: 1rem; transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1); }"
+    "input:focus { border-color: var(--primary); outline: none; box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.15); background: rgba(0, 0, 0, 0.3); }"
+    ".toggle-pass { position: absolute; right: 20px; top: 48px; opacity: 0.4; cursor: pointer; transition: opacity 0.2s; }"
+    ".toggle-pass:hover { opacity: 1; }"
+    ".btn { background: linear-gradient(135deg, var(--primary), var(--accent)); color: white; border: none; padding: 18px;"
+    "       border-radius: 18px; width: 100%%; font-weight: 800; cursor: pointer; font-size: 1rem; letter-spacing: 0.02em;"
+    "       box-shadow: 0 10px 20px -5px rgba(59, 130, 246, 0.4); transition: transform 0.2s, box-shadow 0.2s; margin-top: 16px; }"
+    ".btn:hover { transform: translateY(-2px); box-shadow: 0 15px 30px -10px rgba(59, 130, 246, 0.6); }"
+    ".btn:active { transform: translateY(1px); }";
+
+static const char* get_login_html(const char *error) {
+    static char html[12288];
+    snprintf(html, sizeof(html),
+        "<!DOCTYPE html><html lang='en'><head>"
+        "<meta charset='UTF-8'><meta name='viewport' content='width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no'>"
+        "<meta name='theme-color' content='#030712'>"
+        "<link rel='manifest' href='/manifest.json'>"
+        "<link href='https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800;900&display=swap' rel='stylesheet'>"
+        "<style>%s</style></head><body>"
+        "<div class='blob' style='top: -100px; left: -100px;'></div>"
+        "<div class='blob' style='bottom: -100px; right: -100px; animation-duration: 25s; animation-delay: -5s;'></div>"
+        "<div class='container'><div class='glass-card'>"
+        "<div style='margin-bottom:32px;'>"
+        "  <div style='width:64px; height:64px; background:rgba(59, 130, 246, 0.1); border-radius:20px; display:flex; align-items:center; justify-content:center; margin-bottom:24px;'>"
+        "    <svg width='32' height='32' viewBox='0 0 24 24' fill='none' stroke='#3b82f6' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'><path d='M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5'></path></svg>"
+        "  </div>"
+        "  <h1>ArbBot Pro</h1>"
+        "  <p style='opacity:0.5; font-size:1.1rem; font-weight:500; letter-spacing:-0.01em;'>Professional Arbitrage Terminal</p>"
+        "</div>"
+        "%s"
+        "<form action='/login' method='POST' id='login-form'>"
+        "<div class='input-group'><label>Username</label><input name='user' type='text' required spellcheck='false'></div>"
+        "<div class='input-group'><label>Password</label><input id='pass-field' name='pass' type='password' required>"
+        "  <div class='toggle-pass' onclick='togglePass()'>"
+        "    <svg id='eye' width='22' height='22' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z'></path><circle cx='12' cy='12' r='3'></circle></svg>"
+        "  </div>"
+        "</div>"
+        "<button type='submit' class='btn'>Unlock Terminal</button>"
+        "</form></div>"
+        "<p style='text-align:center; margin-top:32px; font-size:0.75rem; font-weight:600; text-transform:uppercase; letter-spacing:0.1em; opacity:0.3;'>Secure Instance Connection</p>"
+        "</div>"
+        "<script>"
+        "  function togglePass() {"
+        "    const f = document.getElementById('pass-field');"
+        "    f.type = f.type === 'password' ? 'text' : 'password';"
+        "    document.getElementById('eye').style.stroke = f.type === 'text' ? '#3b82f6' : 'currentColor';"
+        "  }"
+        "</script>"
+        "</body></html>",
+        SHARED_CSS,
+        error ? "<div style='background:rgba(244, 63, 94, 0.1); border-left:4px solid var(--error); padding:16px; border-radius:12px; margin-bottom:32px;'><p style='color:var(--error); font-size:0.9rem; font-weight:600; margin:0;'>Authentication failed. Verify credentials.</p></div>" : ""
+    );
+    return html;
+}
+
+// HTML template for the dashboard
+static const char* get_dashboard_html(UserAccount *user) {
+    static char html[32768];
+    
+    pthread_mutex_lock(&user->lock);
+    
+    // Get current time
+    time_t now = time(NULL);
+    char time_str[64];
+    strftime(time_str, sizeof(time_str), "%Y-%m-%d %H:%M:%S", localtime(&now));
+    
+    // Build exchange info
+    char exchange_info[4096] = "";
+    bool all_initialized = true;
+    
+    Exchange *exs[] = { user->binance, user->kraken };
+    for (int i = 0; i < 2; i++) {
+        Exchange *ex = exs[i];
+        if (!ex) continue;
+        char ex_html[512];
+        
+        pthread_mutex_lock(&ex->lock);
+        if (!ex->initialized && !PAPER_TRADING) all_initialized = false;
+        
+        snprintf(ex_html, sizeof(ex_html),
+            "<div class='exchange-card %s'>"
+            "  <h3>%s %s</h3>"
+            "  <div class='balance-item'><span>USD:</span> <strong>$%.2f</strong></div>"
+            "  <div class='balance-item'><span>BTC:</span> <strong>%.8f</strong></div>"
+            "  <div class='balance-item'><span>ETH:</span> <strong>%.8f</strong></div>"
+            "  <div class='balance-item'><span>Status:</span> <strong class='%s'>%s</strong></div>"
+            "</div>",
+            ex->initialized ? "" : "uninitialized",
+            ex->name,
+            ex->initialized ? "✅" : "❌",
+            ex->balance_usd, ex->balance_btc, ex->balance_eth,
+            ex->initialized ? "status-ok" : "status-error",
+            ex->initialized ? "Initialized" : "Awaiting Keys"
+        );
+        pthread_mutex_unlock(&ex->lock);
+        strcat(exchange_info, ex_html);
+    }
+    
+    // Build opportunities list
+    char opportunities_html[8192] = "";
+    if (!all_initialized && !PAPER_TRADING) {
+        strcat(opportunities_html, 
+            "<div class='setup-alert'>"
+            "  <h2>⚠️ Setup Required</h2>"
+            "  <p>Please enter your API keys in the settings menu to start real-time arbitrage.</p>"
+            "  <button onclick=\"document.getElementById('settings-modal').style.display='block'\" class='btn-primary'>Open Settings</button>"
+            "</div>");
+    } else if (user->engine && user->engine->opportunity_count > 0) {
+        strcat(opportunities_html, "<h2>🎯 Active Opportunities</h2><div class='opportunities'>");
+        for (int i = 0; i < user->engine->opportunity_count && i < 10; i++) {
+            ArbitrageOpportunity *opp = &user->engine->opportunities[i];
+            char opp_html[512];
+            snprintf(opp_html, sizeof(opp_html),
+                "<div class='opportunity-card %s'>"
+                "  <div class='opp-symbol'>%s</div>"
+                "  <div class='opp-route'>%s → %s</div>"
+                "  <div class='opp-prices'>Buy: $%.2f | Sell: $%.2f</div>"
+                "  <div class='opp-profit'>Profit: <strong>%.2f%%</strong> ($%.2f)</div>"
+                "</div>",
+                opp->profit_percentage >= 1.0 ? "high-profit" : "",
+                opp->symbol, opp->buy_exchange->name, opp->sell_exchange->name,
+                opp->buy_price, opp->sell_price, opp->profit_percentage, opp->estimated_profit
+            );
+            strcat(opportunities_html, opp_html);
+        }
+        strcat(opportunities_html, "</div>");
+    } else {
+        strcat(opportunities_html, "<h2>No opportunities found yet...</h2>");
+    }
+    
+    // Final HTML Assembly
+    snprintf(html, sizeof(html),
+        "<!DOCTYPE html><html lang='en'><head>"
+        "<meta charset='UTF-8'><meta name='viewport' content='width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no'>"
+        "<meta name='theme-color' content='#0f172a'><link rel='manifest' href='/manifest.json'>"
+        "<script>"
+        "  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js');"
+        "  setInterval(() => { if (!document.getElementById('settings-modal')?.opened) window.location.reload(); }, 5000);"
+        "</script>"
+        "<title>ArbBot | %s</title><style>%s</style></head><body>"
+        "<div class='container'>"
+        "  <div class='header'><div><h1>%s</h1><p style='opacity:0.4; font-size:0.7rem;'>Last scan: %s</p></div><div class='status-badge %s'>%s</div></div>"
+        "  <div class='stats-grid'>"
+        "    <div class='stat-card'><div class='stat-label'>Scans</div><div class='stat-value'>%d</div></div>"
+        "    <div class='stat-card'><div class='stat-label'>Found</div><div class='stat-value'>%d</div></div>"
+        "    <div class='stat-card'><div class='stat-label'>Executed</div><div class='stat-value'>%d</div></div>"
+        "    <div class='stat-card'><div class='stat-label'>Profit</div><div class='stat-value' style='color:var(--success)'>$%.2f</div></div>"
+        "  </div>"
+        "  <div class='exchanges-grid'>%s</div>%s"
+        "</div>"
+        "<button class='btn-settings' onclick=\"const m=document.getElementById('settings-modal'); m.style.display='block'; m.opened=true;\">"
+        "  <svg width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><circle cx='12' cy='12' r='3'></circle><path d='M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z'></path></svg>"
+        "</button>"
+        "<div id='settings-modal' class='modal'><div class='modal-content'>"
+        "  <h2>Settings</h2><p style='opacity:0.5; margin-bottom:20px;'>User ID: %s</p>"
+        "  <form action='/settings' method='POST'>"
+        "    <div class='form-group'><label class='stat-label'>Binance Key</label><input name='b_key' type='password'></div>"
+        "    <div class='form-group'><label class='stat-label'>Binance Secret</label><input name='b_secret' type='password'></div>"
+        "    <div class='form-group'><label class='stat-label'>Kraken Key</label><input name='k_key' type='password'></div>"
+        "    <div class='form-group'><label class='stat-label'>Kraken Secret</label><input name='k_secret' type='password'></div>"
+        "    <button type='submit' class='btn-save'>Update Exchange Keys</button>"
+        "  </form>"
+        "  <button onclick=\"const m=document.getElementById('settings-modal'); m.style.display='none'; m.opened=false;\" class='btn-save' style='background:#334155; margin-top:10px;'>Close</button>"
+        "</div></div></body></html>",
+        user->id, SHARED_CSS, user->id, time_str, all_initialized ? "status-ok" : "setup-req", all_initialized ? "Active" : "Locked",
+        user->total_scans, user->opportunities_found, user->opportunities_executed, user->total_profit,
+        exchange_info, opportunities_html, user->id
+    );
+    
+    pthread_mutex_unlock(&user->lock);
+    return html;
+}
+
+// Redirect helper
+static enum MHD_Result redirect_to(struct MHD_Connection *conn, const char *url) {
+    struct MHD_Response *response = MHD_create_response_from_buffer(0, "", MHD_RESPMEM_PERSISTENT);
+    MHD_add_response_header(response, "Location", url);
+    enum MHD_Result ret = MHD_queue_response(conn, MHD_HTTP_FOUND, response);
+    MHD_destroy_response(response);
+    return ret;
+}
+
+// Session validation: returns UserAccount if valid
+static UserAccount* is_authenticated(struct MHD_Connection *connection, UserManager *user_mgr) {
+    const char *cookie = MHD_lookup_connection_value(connection, MHD_COOKIE_KIND, "auth_session");
+    if (cookie) {
+        return user_manager_get_user(user_mgr, cookie);
+    }
+    return NULL;
+}
+
+static enum MHD_Result request_handler(void *cls, struct MHD_Connection *connection,
+                                     const char *url, const char *method,
+                                     const char *version, const char *upload_data,
+                                     size_t *upload_data_size, void **con_cls) {
+    Dashboard *dash = (Dashboard *)cls;
+    (void)version; (void)upload_data; (void)upload_data_size; (void)con_cls;
+
+    // 1. Static Assets (Manifest/SW) - No auth required
+    if (strcmp(url, "/manifest.json") == 0) {
+        return serve_static_file(connection, "public/manifest.json", "application/json");
+    }
+    if (strcmp(url, "/sw.js") == 0) {
+        return serve_static_file(connection, "public/sw.js", "application/javascript");
+    }
+
+    // 2. Login Page Logic
+    if (strcmp(url, "/login") == 0) {
+        if (strcmp(method, "GET") == 0) {
+            const char *html = get_login_html(NULL);
+            struct MHD_Response *resp = MHD_create_response_from_buffer(strlen(html), (void*)html, MHD_RESPMEM_PERSISTENT);
+            enum MHD_Result ret = MHD_queue_response(connection, 200, resp);
+            MHD_destroy_response(resp);
+            return ret;
+        }
+        if (strcmp(method, "POST") == 0) {
+            const char *user = MHD_lookup_connection_value(connection, MHD_POSTDATA_KIND, "user");
+            const char *pass = MHD_lookup_connection_value(connection, MHD_POSTDATA_KIND, "pass");
+            
+            // For now, credentials are per-instance via environment variables
+            const char *target_user = getenv("DASHBOARD_USERNAME");
+            const char *target_pass = getenv("DASHBOARD_PASSWORD");
+            
+            if (user && pass && target_user && target_pass && 
+                strcmp(user, target_user) == 0 && strcmp(pass, target_pass) == 0) {
+                
+                // Active UserManager account
+                user_manager_add_user(dash->user_mgr, user);
+                
+                struct MHD_Response *resp = MHD_create_response_from_buffer(0, "", MHD_RESPMEM_PERSISTENT);
+                char cookie_hdr[256];
+                snprintf(cookie_hdr, sizeof(cookie_hdr), "auth_session=%s; HttpOnly; Path=/; Max-Age=86400", user);
+                MHD_add_response_header(resp, "Set-Cookie", cookie_hdr);
+                MHD_add_response_header(resp, "Location", "/");
+                enum MHD_Result ret = MHD_queue_response(connection, MHD_HTTP_FOUND, resp);
+                MHD_destroy_response(resp);
+                return ret;
+            }
+            
+            const char *html = get_login_html("error");
+            struct MHD_Response *resp = MHD_create_response_from_buffer(strlen(html), (void*)html, MHD_RESPMEM_PERSISTENT);
+            enum MHD_Result ret = MHD_queue_response(connection, 200, resp);
+            MHD_destroy_response(resp);
+            return ret;
+        }
+    }
+
+    // 3. Auth Guard
+    UserAccount *user = is_authenticated(connection, dash->user_mgr);
+    if (!user) {
+        return redirect_to(connection, "/login");
+    }
+
+    // 4. Settings Update
+    if (strcmp(url, "/settings") == 0 && strcmp(method, "POST") == 0) {
+        const char *b_key = MHD_lookup_connection_value(connection, MHD_POSTDATA_KIND, "b_key");
+        const char *b_secret = MHD_lookup_connection_value(connection, MHD_POSTDATA_KIND, "b_secret");
+        const char *k_key = MHD_lookup_connection_value(connection, MHD_POSTDATA_KIND, "k_key");
+        const char *k_secret = MHD_lookup_connection_value(connection, MHD_POSTDATA_KIND, "k_secret");
+
+        pthread_mutex_lock(&user->lock);
+        if (b_key && strlen(b_key) > 0 && b_secret && strlen(b_secret) > 0) {
+            strncpy(user->binance->api_key, b_key, sizeof(user->binance->api_key)-1);
+            strncpy(user->binance->api_secret, b_secret, sizeof(user->binance->api_secret)-1);
+            user->binance->initialized = true;
+        }
+        if (k_key && strlen(k_key) > 0 && k_secret && strlen(k_secret) > 0) {
+            strncpy(user->kraken->api_key, k_key, sizeof(user->kraken->api_key)-1);
+            strncpy(user->kraken->api_secret, k_secret, sizeof(user->kraken->api_secret)-1);
+            user->kraken->initialized = true;
+        }
+        pthread_mutex_unlock(&user->lock);
+        return redirect_to(connection, "/");
+    }
+
+    // 5. API: Status (JSON)
+    if (strcmp(url, "/api/status") == 0) {
+        UserAccount *user = is_authenticated(connection, dash->user_mgr);
+        if (!user) {
+            struct MHD_Response *resp = MHD_create_response_from_buffer(18, "{\"error\":\"unauth\"}", MHD_RESPMEM_PERSISTENT);
+            MHD_add_response_header(resp, "Content-Type", "application/json");
+            enum MHD_Result ret = MHD_queue_response(connection, 401, resp);
+            MHD_destroy_response(resp);
+            return ret;
+        }
+
+        static char json[16384];
+        pthread_mutex_lock(&user->lock);
+        
+        int offset = snprintf(json, sizeof(json), 
+            "{\"id\":\"%s\",\"stats\":{\"scans\":%d,\"found\":%d,\"executed\":%d,\"profit\":%.2f},\"exchanges\":[",
+            user->id, user->total_scans, user->opportunities_found, user->opportunities_executed, user->total_profit);
+
+        Exchange *exs[] = { user->binance, user->kraken };
+        for (int i = 0; i < 2; i++) {
+            Exchange *ex = exs[i];
+            pthread_mutex_lock(&ex->lock);
+            offset += snprintf(json + offset, sizeof(json) - offset,
+                "{\"name\":\"%s\",\"initialized\":%s,\"balances\":{\"usd\":%.2f,\"btc\":%.8f,\"eth\":%.8f}}%s",
+                ex->name, ex->initialized ? "true" : "false",
+                ex->balance_usd, ex->balance_btc, ex->balance_eth,
+                (i == 0) ? "," : "");
+            pthread_mutex_unlock(&ex->lock);
+        }
+        
+        offset += snprintf(json + offset, sizeof(json) - offset, "],\"opportunities\":[");
+        
+        pthread_mutex_lock(&user->engine->lock);
+        for (int i = 0; i < user->engine->opportunity_count && i < 10; i++) {
+            ArbitrageOpportunity *opp = &user->engine->opportunities[i];
+            offset += snprintf(json + offset, sizeof(json) - offset,
+                "{\"symbol\":\"%s\",\"buy\":\"%s\",\"sell\":\"%s\",\"buy_price\":%.2f,\"sell_price\":%.2f,\"profit_pct\":%.2f,\"est_profit\":%.2f}%s",
+                opp->symbol, opp->buy_exchange->name, opp->sell_exchange->name,
+                opp->buy_price, opp->sell_price, opp->profit_percentage, opp->estimated_profit,
+                (i == user->engine->opportunity_count - 1 || i == 9) ? "" : ",");
+        }
+        pthread_mutex_unlock(&user->engine->lock);
+        
+        snprintf(json + offset, sizeof(json) - offset, "]}");
+        pthread_mutex_unlock(&user->lock);
+
+        struct MHD_Response *response = MHD_create_response_from_buffer(strlen(json), (void*)json, MHD_RESPMEM_MUST_COPY);
+        MHD_add_response_header(response, "Content-Type", "application/json");
+        // Add CORS headers for local dev
+        MHD_add_response_header(response, "Access-Control-Allow-Origin", "*");
+        enum MHD_Result ret = MHD_queue_response(connection, 200, response);
+        MHD_destroy_response(response);
+        return ret;
+    }
+
+    // 6. Serve Dashboard
+    const char *html = get_dashboard_html(user);
+    struct MHD_Response *response = MHD_create_response_from_buffer(strlen(html), (void*)html, MHD_RESPMEM_MUST_COPY);
+    enum MHD_Result ret = MHD_queue_response(connection, 200, response);
+    MHD_destroy_response(response);
+    return ret;
+}
+
+Dashboard* dashboard_create(UserManager *user_mgr) {
+    Dashboard *dash = calloc(1, sizeof(Dashboard));
+    if (!dash) {
+        LOG_ERROR("Failed to allocate dashboard");
+        return NULL;
+    }
+    
+    dash->user_mgr = user_mgr;
+    dash->daemon = NULL;
+    dash->running = false;
+    pthread_mutex_init(&dash->lock, NULL);
+    
+    LOG_INFO("Dashboard created with multi-user support");
+    return dash;
+}
+
+void dashboard_destroy(Dashboard *dash) {
+    if (!dash) return;
+    
+    if (dash->daemon) {
+        MHD_stop_daemon(dash->daemon);
+    }
+    
+    pthread_mutex_destroy(&dash->lock);
+    free(dash);
+}
+
+int dashboard_start(Dashboard *dash, int port) {
+    if (!dash) return -1;
+    
+    dash->daemon = MHD_start_daemon(
+        MHD_USE_SELECT_INTERNALLY,
+        port,
+        NULL, NULL,
+        &request_handler, dash,
+        MHD_OPTION_END
+    );
+    
+    if (!dash->daemon) {
+        LOG_ERROR("Failed to start dashboard server on port %d", port);
+        return -1;
+    }
+    
+    dash->running = true;
+    LOG_INFO("✓ Dashboard started on http://localhost:%d", port);
+    printf("\n");
+    printf("╔════════════════════════════════════════════════════════════╗\n");
+    printf("║                                                            ║\n");
+    printf("║          🌐 Dashboard Available at:                        ║\n");
+    printf("║          http://localhost:%d                               ║\n", port);
+    printf("║                                                            ║\n");
+    printf("╚════════════════════════════════════════════════════════════╝\n");
+    printf("\n");
+    
+    return 0;
+}
+
+void dashboard_stop(Dashboard *dash) {
+    if (!dash) return;
+    
+    dash->running = false;
+    if (dash->daemon) {
+        MHD_stop_daemon(dash->daemon);
+        dash->daemon = NULL;
+    }
+    
+    LOG_INFO("Dashboard stopped");
+}
+
+void dashboard_update_stats(Dashboard *dash, UserAccount *user, int scans, int found, int executed, double profit) {
+    (void)dash;
+    if (!user) return;
+    
+    pthread_mutex_lock(&user->lock);
+    user->total_scans = scans;
+    user->opportunities_found = found;
+    user->opportunities_executed = executed;
+    user->total_profit = profit;
+    pthread_mutex_unlock(&user->lock);
+}

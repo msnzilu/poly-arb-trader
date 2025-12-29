@@ -1,0 +1,16 @@
+{
+  "name": "ArbBot Dashboard",
+  "short_name": "ArbBot",
+  "description": "Premium Crypto Arbitrage Trading Bot",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#3b82f6",
+  "icons": [
+    {
+      "src": "https://cdn-icons-png.flaticon.com/512/2091/2091665.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

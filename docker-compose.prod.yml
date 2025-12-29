@@ -1,0 +1,30 @@
+services:
+  arbitrage-bot:
+    build: .
+    container_name: arbitrage-bot-prod
+    env_file:
+      - .env.prod
+    ports:
+      - "8080:8080"
+    volumes:
+      - arb-logs:/app/logs
+    restart: always
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  arbitrage-frontend:
+    build: ./frontend
+    container_name: arbitrage-frontend-prod
+    ports:
+      - "80:3000"
+    environment:
+      - NEXT_PUBLIC_API_URL=http://arbitrage-bot:8080
+    depends_on:
+      - arbitrage-bot
+    restart: always
+
+volumes:
+  arb-logs:

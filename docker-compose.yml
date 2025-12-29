@@ -1,0 +1,24 @@
+
+services:
+  arbitrage-bot:
+    build: .
+    container_name: arbitrage-bot-local
+    env_file:
+      - .env.local
+    ports:
+      - "${DASHBOARD_PORT:-8080}:8080"
+    volumes:
+      - ./logs:/app/logs
+      - ./db:/app/db
+    restart: unless-stopped
+
+  arbitrage-frontend:
+    build: ./frontend
+    container_name: arbitrage-frontend-local
+    ports:
+      - "3000:3000"
+    environment:
+      - NEXT_PUBLIC_API_URL=http://localhost:${DASHBOARD_PORT:-8080}
+    depends_on:
+      - arbitrage-bot
+    restart: unless-stopped
